@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>굴려굴려패밀리</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Noto+Sans+KR:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans KR"', 'Inter', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            ice: {
+              50: '#f0fdff',
+              100: '#ccf7fe',
+              200: '#99edfd',
+              300: '#5cddfb',
+              400: '#17c5f2',
+              500: '#02a8d8',
+              600: '#0387b8',
+            },
+            mint: {
+              50: '#f0fdf9',
+              100: '#ccfbf0',
+              200: '#99f6e2',
+              300: '#5cead2',
+              400: '#26d4ba',
+              500: '#0fb8a0',
+              600: '#099482',
+            }
+          },
+          boxShadow: {
+            'breeze': '0 12px 32px -8px rgba(2, 132, 199, 0.14), 0 4px 12px -4px rgba(15, 184, 160, 0.08)',
+            'card': '0 6px 20px -6px rgba(14, 116, 144, 0.10)',
+            'glow': '0 0 0 3px rgba(23, 197, 242, 0.25)',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background:
+        radial-gradient(circle at 12% 10%, rgba(153, 246, 226, 0.55) 0%, transparent 45%),
+        radial-gradient(circle at 88% 8%, rgba(153, 237, 253, 0.65) 0%, transparent 48%),
+        radial-gradient(circle at 50% 95%, rgba(204, 251, 240, 0.5) 0%, transparent 55%),
+        linear-gradient(180deg, #f2feff 0%, #f7fffd 50%, #edfaff 100%);
+      min-height: 100vh;
+      color: #0f2942;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(2, 168, 216, 0.25);
+      border-radius: 9999px;
+    }
+
+    /* Hide number input spinners for clean arcade look */
+    input[type="number"].no-spinner::-webkit-inner-spin-button,
+    input[type="number"].no-spinner::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"].no-spinner {
+      -moz-appearance: textfield;
+    }
+
+    @keyframes popIn {
+      0% { opacity: 0; transform: translateY(8px) scale(0.985); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-pop {
+      animation: popIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    /* 가로 경쟁 막대 그래프 부드러운 전환 */
+    .rank-bar-fill {
+      transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-ice-200 selection:text-sky-950">
+  <div id="app" class="w-full max-w-2xl mx-auto px-4 py-6 sm:py-8"></div>
+
+  <script>
+    /**
+     * 굴려굴려패밀리 점수 기록 앱
+     * 상태 구조:
+     * - screen: 'start' | 'score' | 'results'
+     * - playerCount: 2..20
+     * - players: [{ id: string, name: string }]
+     * - chapters: Array<Record<string, number>>  (인덱스 0 = 챕터 1)
+     * - currentChapterIndex: number (0부터 시작)
+     * - toastMsg: string | null
+     */
+    const MAX_PLAYERS = 20;
+    const MIN_PLAYERS = 2;
+
+    const state = {
+      screen: 'start',
+      playerCount: 4,
+      players: [],
+      chapters: [[]], // 챕터별 { [playerId]: score } 맵 배열
+      currentChapterIndex: 0,
+      toastMsg: null,
+    };
+
+    let toastTimer = null;
+
+    function createDefaultPlayer(index) {
+      return {
+        id: 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7),
+        name: `플레이어 ${index + 1}`,
+      };
+    }
+
+    function initPlayers(count) {
+      const safeCount = Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS, count));
+      const next = [];
+      for (let i = 0; i < safeCount; i++) {
+        if (state.players[i]) {
+          next.push({ ...state.players[i] });
+        } else {
+          next.push(createDefaultPlayer(i));
+        }
+      }
+      state.playerCount = safeCount;
+      state.players = next;
+    }
+
+    function showToast(msg) {
+      state.toastMsg = msg;
+      if (toastTimer) clearTimeout(toastTimer);
+      // 전체 DOM 재렌더 없이 토스트만 즉시 표시/갱신해 화면 깜빡임 방지
+      syncToastDom();
+      toastTimer = setTimeout(() => {
+        state.toastMsg = null;
+        syncToastDom();
+      }, 2000);
+    }
+
+    function syncToastDom() {
+      const app = document.getElementById('app');
+      if (!app) return;
+      let toastEl = document.getElementById('live-toast');
+      if (state.toastMsg) {
+        if (!toastEl) {
+          toastEl = document.createElement('div');
+          toastEl.id = 'live-toast';
+          toastEl.className = 'fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900/90 text-white text-sm font-bold shadow-breeze animate-pop';
+          app.appendChild(toastEl);
+        }
+        toastEl.textContent = state.toastMsg;
+      } else if (toastEl) {
+        toastEl.remove();
+      }
+    }
+
+    /**
+     * 현재 챕터까지 누적 점수 계산
+     */
+    function getCumulativeScores(upToChapterIndex = state.currentChapterIndex) {
+      const totals = {};
+      for (const p of state.players) {
+        totals[p.id] = 0;
+      }
+      const limit = Math.min(upToChapterIndex, state.chapters.length - 1);
+      for (let c = 0; c <= limit; c++) {
+        const chapterMap = state.chapters[c] || {};
+        for (const p of state.players) {
+          const val = Number(chapterMap[p.id]);
+          if (!Number.isNaN(val)) {
+            totals[p.id] += val;
+          }
+        }
+      }
+      return totals;
+    }
+
+    /**
+     * 동률 처리(1, 1, 3, 4, 5 방식) 후 1~5등 순위 항목 반환
+     */
+    function getTopFiveWithTies() {
+      const totals = getCumulativeScores(state.currentChapterIndex);
+      const ranked = state.players
+        .map((p) => ({
+          id: p.id,
+          name: (p.name || '').trim() || '이름 없음',
+          score: totals[p.id] ?? 0,
+        }))
+        .sort((a, b) => b.score - a.score);
+
+      let currentRank = 0;
+      let prevScore = null;
+
+      const withRank = ranked.map((item, idx) => {
+        if (prevScore === null || item.score !== prevScore) {
+          currentRank = idx + 1;
+          prevScore = item.score;
+        }
+        return {
+          ...item,
+          rank: currentRank,
+        };
+      });
+
+      // 1등~5등 순위에 해당하는 모든 플레이어 포함 (동률 포함)
+      return withRank.filter((item) => item.rank <= 5);
+    }
+
+    /**
+     * 점수 입력 값 파싱
+     */
+    function setChapterScore(playerId, rawValue) {
+      if (!state.chapters[state.currentChapterIndex]) {
+        state.chapters[state.currentChapterIndex] = {};
+      }
+      if (rawValue === '' || rawValue === '-') {
+        state.chapters[state.currentChapterIndex][playerId] = 0;
+        return;
+      }
+      const parsed = Number(rawValue);
+      state.chapters[state.currentChapterIndex][playerId] = Number.isNaN(parsed) ? 0 : parsed;
+    }
+
+    function stepChapterScore(playerId, delta) {
+      if (!state.chapters[state.currentChapterIndex]) {
+        state.chapters[state.currentChapterIndex] = {};
+      }
+      const current = Number(state.chapters[state.currentChapterIndex][playerId]) || 0;
+      const nextScore = current + delta;
+      state.chapters[state.currentChapterIndex][playerId] = nextScore;
+
+      // 전체 화면 리렌더 없이 해당 입력창과 누적 뱃지만 즉시 동기화(깜빡임 제거)
+      const inputEl = document.getElementById(`score-input-${playerId}`);
+      if (inputEl && document.activeElement !== inputEl) {
+        inputEl.value = String(nextScore);
+      } else if (inputEl) {
+        inputEl.value = String(nextScore);
+      }
+      updateLiveCumulative(playerId);
+    }
+
+    /**
+     * 점수 기록 중 추가 인원 등록 (최대 20명)
+     */
+    function addPlayerMidGame() {
+      if (state.players.length >= MAX_PLAYERS) {
+        showToast('최대 20명까지 가능');
+        return;
+      }
+      const nextIndex = state.players.length;
+      const newPlayer = createDefaultPlayer(nextIndex);
+      state.players.push(newPlayer);
+      state.playerCount = state.players.length;
+
+      // 기존 챕터는 0점 처리, 현재 챕터는 0점 시작
+      for (let c = 0; c < state.chapters.length; c++) {
+        if (!state.chapters[c]) state.chapters[c] = {};
+        if (typeof state.chapters[c][newPlayer.id] !== 'number') {
+          state.chapters[c][newPlayer.id] = 0;
+        }
+      }
+      render();
+      // 새로 추가된 플레이어 이름 입력창에 포커스
+      requestAnimationFrame(() => {
+        const input = document.getElementById(`name-input-${newPlayer.id}`);
+        if (input) input.focus();
+      });
+    }
+
+    /**
+     * 첫화면에서 게임 시작 -> 챕터 1 진입
+     */
+    function startGame() {
+      initPlayers(state.playerCount);
+      state.chapters = [{}];
+      for (const p of state.players) {
+        state.chapters[0][p.id] = 0;
+      }
+      state.currentChapterIndex = 0;
+      state.screen = 'score';
+      render();
+    }
+
+    /**
+     * 결과보기 화면 이동
+     */
+    function openResults() {
+      if (!state.chapters[state.currentChapterIndex]) {
+        state.chapters[state.currentChapterIndex] = {};
+      }
+      for (const p of state.players) {
+        if (typeof state.chapters[state.currentChapterIndex][p.id] !== 'number') {
+          state.chapters[state.currentChapterIndex][p.id] = 0;
+        }
+      }
+      state.screen = 'results';
+      render();
+    }
+
+    /**
+     * 점수 추가 등록 -> 다음 챕터 생성 및 이동
+     */
+    function advanceNextChapter() {
+      const nextIdx = state.currentChapterIndex + 1;
+      if (!state.chapters[nextIdx]) {
+        const nextMap = {};
+        for (const p of state.players) {
+          nextMap[p.id] = 0;
+        }
+        state.chapters[nextIdx] = nextMap;
+      }
+      state.currentChapterIndex = nextIdx;
+      state.screen = 'score';
+      render();
+    }
+
+    /**
+     * 첫화면으로 초기화
+     */
+    function resetToStart() {
+      state.screen = 'start';
+      state.currentChapterIndex = 0;
+      state.chapters = [{}];
+      render();
+    }
+
+    /**
+     * 순위 뱃지 스타일
+     */
+    function getRankBadge(rank) {
+      switch (rank) {
+        case 1:
+          return {
+            label: '1등',
+            badgeClass: 'bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-500 text-amber-950 shadow-sm ring-2 ring-amber-200',
+            cardClass: 'bg-gradient-to-r from-amber-50/95 via-white to-cyan-50/60 border-amber-300/80 shadow-breeze',
+            medal: '👑',
+          };
+        case 2:
+          return {
+            label: '2등',
+            badgeClass: 'bg-gradient-to-br from-slate-200 via-sky-100 to-slate-300 text-slate-800 ring-2 ring-slate-100',
+            cardClass: 'bg-white/95 border-sky-200/80 shadow-card',
+            medal: '🥈',
+          };
+        case 3:
+          return {
+            label: '3등',
+            badgeClass: 'bg-gradient-to-br from-orange-200 via-amber-200 to-orange-300 text-orange-950 ring-2 ring-orange-100',
+            cardClass: 'bg-white/95 border-teal-200/80 shadow-card',
+            medal: '🥉',
+          };
+        case 4:
+          return {
+            label: '4등',
+            badgeClass: 'bg-ice-100 text-ice-600 ring-1 ring-ice-300',
+            cardClass: 'bg-white/85 border-ice-200/70',
+            medal: '4',
+          };
+        default:
+          return {
+            label: '5등',
+            badgeClass: 'bg-mint-100 text-mint-600 ring-1 ring-mint-300',
+            cardClass: 'bg-white/85 border-mint-200/70',
+            medal: '5',
+          };
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /**
+     * 헤더 컴포넌트
+     */
+    function renderHeader() {
+      return `
+        <header class="mb-5 sm:mb-6 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onclick="resetToStart()"
+            class="group flex items-center gap-3 text-left focus:outline-none"
+          >
+            <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-ice-400 via-mint-400 to-ice-500 flex items-center justify-center text-white font-black text-xl shadow-breeze transition-transform duration-200 group-hover:scale-105 group-active:scale-95">
+              🎲
+            </div>
+            <div>
+              <h1 class="text-xl sm:text-2xl font-black tracking-tight text-slate-900 leading-tight">
+                굴려굴려패밀리
+              </h1>
+              <div class="h-1 w-12 rounded-full bg-gradient-to-r from-ice-400 to-mint-400 mt-0.5"></div>
+            </div>
+          </button>
+
+          ${state.screen !== 'start' ? `
+            <div class="flex items-center gap-2">
+              <span class="px-3 py-1.5 rounded-full text-xs sm:text-sm font-extrabold bg-gradient-to-r from-ice-100 to-mint-100 text-ice-600 border border-ice-200/80 shadow-xs">
+                챕터 ${state.currentChapterIndex + 1}
+              </span>
+              <button
+                type="button"
+                onclick="resetToStart()"
+                class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold text-slate-600 bg-white/80 hover:bg-white border border-slate-200/80 transition active:scale-95"
+              >
+                처음으로
+              </button>
+            </div>
+          ` : `
+            <span class="px-3 py-1.5 rounded-full text-xs font-bold bg-white/80 text-ice-600 border border-ice-200/70">
+              최대 ${MAX_PLAYERS}명
+            </span>
+          `}
+        </header>
+      `;
+    }
+
+    /**
+     * 1. 첫화면 렌더링
+     */
+    function renderStartScreen() {
+      return `
+        <section class="animate-pop space-y-4 sm:space-y-5">
+          <!-- 인원수 설정 카드 -->
+          <div class="bg-white/85 backdrop-blur-md rounded-3xl p-5 sm:p-6 border border-ice-200/80 shadow-breeze">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <label for="player-count-input" class="block text-sm font-bold text-slate-500">
+                  인원수
+                </label>
+                <div class="text-xs font-semibold text-ice-600 mt-0.5">
+                  ${MIN_PLAYERS}명 ~ ${MAX_PLAYERS}명
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  aria-label="인원 감소"
+                  onclick="changePlayerCount(-1)"
+                  class="w-11 h-11 rounded-2xl bg-ice-50 hover:bg-ice-100 active:scale-95 text-ice-600 font-black text-xl border border-ice-200 flex items-center justify-center transition"
+                >
+                  −
+                </button>
+                <input
+                  id="player-count-input"
+                  type="number"
+                  min="${MIN_PLAYERS}"
+                  max="${MAX_PLAYERS}"
+                  value="${state.playerCount}"
+                  oninput="handlePlayerCountInput(this.value)"
+                  class="no-spinner w-16 h-11 rounded-2xl bg-white border-2 border-ice-200 focus:border-ice-400 focus:outline-none text-center text-lg font-black text-slate-900"
+                />
+                <button
+                  type="button"
+                  aria-label="인원 증가"
+                  onclick="changePlayerCount(1)"
+                  class="w-11 h-11 rounded-2xl bg-mint-50 hover:bg-mint-100 active:scale-95 text-mint-600 font-black text-xl border border-mint-200 flex items-center justify-center transition"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div class="mt-4">
+              <input
+                type="range"
+                min="${MIN_PLAYERS}"
+                max="${MAX_PLAYERS}"
+                value="${state.playerCount}"
+                oninput="handlePlayerCountInput(this.value)"
+                class="w-full accent-ice-500 cursor-pointer h-2 rounded-lg bg-ice-100"
+              />
+            </div>
+          </div>
+
+          <!-- 플레이어 이름 수정 카드 -->
+          <div class="bg-white/85 backdrop-blur-md rounded-3xl p-5 sm:p-6 border border-mint-200/80 shadow-card">
+            <div class="flex items-center justify-between mb-3.5">
+              <h2 class="text-base sm:text-lg font-extrabold text-slate-900">
+                플레이어 이름 수정
+              </h2>
+              <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-mint-50 text-mint-600 border border-mint-200/70">
+                ${state.players.length}명
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
+              ${state.players.map((p, idx) => `
+                <div class="flex items-center gap-2 bg-ice-50/60 hover:bg-ice-50 rounded-2xl px-3 py-2 border border-ice-200/70 focus-within:border-ice-400 focus-within:bg-white transition">
+                  <span class="w-6 h-6 rounded-xl bg-gradient-to-br from-ice-400 to-mint-400 text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                    ${idx + 1}
+                  </span>
+                  <input
+                    type="text"
+                    maxlength="16"
+                    value="${escapeHtml(p.name)}"
+                    placeholder="플레이어 ${idx + 1}"
+                    oninput="updatePlayerName('${p.id}', this.value)"
+                    class="w-full bg-transparent text-sm sm:text-base font-bold text-slate-800 placeholder-slate-400 focus:outline-none"
+                  />
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 게임 시작 버튼 -->
+          <button
+            type="button"
+            onclick="startGame()"
+            class="w-full py-4 rounded-2xl bg-gradient-to-r from-ice-500 via-mint-400 to-ice-500 hover:brightness-105 active:scale-[0.99] text-white font-black text-lg tracking-tight shadow-breeze transition cursor-pointer"
+          >
+            게임 시작
+          </button>
+        </section>
+      `;
+    }
+
+    /**
+     * 2. 챕터 점수 기록 화면 렌더링
+     */
+    function renderScoreScreen() {
+      const chapterNum = state.currentChapterIndex + 1;
+      const chapterMap = state.chapters[state.currentChapterIndex] || {};
+      const cumulative = getCumulativeScores(state.currentChapterIndex);
+
+      return `
+        <section class="animate-pop space-y-4">
+          <!-- 상단 챕터 바 & 인원 추가 -->
+          <div class="bg-white/90 backdrop-blur-md rounded-3xl p-4 sm:p-5 border border-ice-200/80 shadow-breeze flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+              <span class="px-3.5 py-1.5 rounded-2xl bg-gradient-to-r from-ice-500 to-mint-400 text-white font-black text-base sm:text-lg shadow-xs">
+                챕터 ${chapterNum}
+              </span>
+              <span class="text-xs sm:text-sm font-bold text-slate-500">
+                ${state.players.length}/${MAX_PLAYERS}명
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onclick="addPlayerMidGame()"
+              ${state.players.length >= MAX_PLAYERS ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-extrabold bg-mint-50 hover:bg-mint-100 disabled:opacity-40 disabled:pointer-events-none text-mint-600 border border-mint-200 active:scale-95 transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <span class="text-base leading-none">+</span>
+              <span>인원 추가</span>
+            </button>
+          </div>
+
+          <!-- 플레이어별 점수 입력 리스트 -->
+          <div class="space-y-2.5">
+            ${state.players.map((p, idx) => {
+              const deltaScore = Number(chapterMap[p.id]) || 0;
+              const totalScore = cumulative[p.id] ?? 0;
+              return `
+                <div data-player-id="${p.id}" class="bg-white/90 backdrop-blur-sm rounded-2xl p-3.5 sm:p-4 border border-ice-200/75 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <span class="w-7 h-7 rounded-xl bg-ice-100 text-ice-600 font-black text-xs flex items-center justify-center shrink-0">
+                      ${idx + 1}
+                    </span>
+                    <input
+                      id="name-input-${p.id}"
+                      type="text"
+                      maxlength="16"
+                      value="${escapeHtml(p.name)}"
+                      oninput="updatePlayerName('${p.id}', this.value)"
+                      class="min-w-0 flex-1 bg-transparent font-extrabold text-slate-900 text-sm sm:text-base focus:bg-ice-50 focus:px-2 focus:py-1 rounded-lg focus:outline-none transition"
+                    />
+                    <span data-role="cumulative-badge" class="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 shrink-0 tabular-nums">
+                      누적 ${totalScore}점
+                    </span>
+                  </div>
+
+                  <div class="flex items-center justify-end gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label="${escapeHtml(p.name)} 점수 감소"
+                      onclick="stepChapterScore('${p.id}', -1)"
+                      class="w-9 h-9 rounded-xl bg-ice-50 hover:bg-ice-100 active:scale-95 text-ice-600 font-black text-base border border-ice-200 flex items-center justify-center transition"
+                    >
+                      −
+                    </button>
+                    <input
+                      id="score-input-${p.id}"
+                      type="number"
+                      value="${deltaScore}"
+                      oninput="setChapterScore('${p.id}', this.value); updateLiveCumulative('${p.id}')"
+                      class="no-spinner w-20 sm:w-24 h-9 rounded-xl bg-white border-2 border-ice-200 focus:border-ice-400 focus:outline-none text-center font-black text-sm sm:text-base text-slate-900 tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      aria-label="${escapeHtml(p.name)} 점수 증가"
+                      onclick="stepChapterScore('${p.id}', 1)"
+                      class="w-9 h-9 rounded-xl bg-mint-50 hover:bg-mint-100 active:scale-95 text-mint-600 font-black text-base border border-mint-200 flex items-center justify-center transition"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- 결과보기 버튼 -->
+          <div class="pt-1">
+            <button
+              type="button"
+              onclick="openResults()"
+              class="w-full py-4 rounded-2xl bg-gradient-to-r from-ice-500 via-mint-400 to-ice-500 hover:brightness-105 active:scale-[0.99] text-white font-black text-lg shadow-breeze transition cursor-pointer"
+            >
+              결과보기
+            </button>
+          </div>
+        </section>
+      `;
+    }
+
+    /**
+     * 입력 중 누적 점수 텍스트만 즉시 갱신 (포커스 및 화면 깜빡임 방지)
+     */
+    function updateLiveCumulative(playerId) {
+      const totals = getCumulativeScores(state.currentChapterIndex);
+      const card = document.querySelector(`[data-player-id="${playerId}"]`);
+      if (!card) return;
+      const badge = card.querySelector('[data-role="cumulative-badge"]');
+      if (badge) {
+        badge.textContent = `누적 ${totals[playerId] ?? 0}점`;
+      }
+    }
+
+    /**
+     * 가로 막대 그래프 색상 및 스타일 반환
+     */
+    function getBarVisual(rank) {
+      if (rank === 1) {
+        return 'bg-gradient-to-r from-amber-400 via-yellow-400 to-mint-400';
+      }
+      if (rank === 2) {
+        return 'bg-gradient-to-r from-ice-400 to-ice-500';
+      }
+      if (rank === 3) {
+        return 'bg-gradient-to-r from-mint-400 to-mint-500';
+      }
+      if (rank === 4) {
+        return 'bg-gradient-to-r from-ice-300 to-ice-400';
+      }
+      return 'bg-gradient-to-r from-mint-300 to-ice-300';
+    }
+
+    /**
+     * 3. 1~5등 결과보기 화면 렌더링 (동률 함께 표시 + 가로 경쟁 그래프)
+     */
+    function renderResultsScreen() {
+      const chapterNum = state.currentChapterIndex + 1;
+      const topEntries = getTopFiveWithTies();
+      const maxScore = topEntries.length > 0
+        ? Math.max(...topEntries.map((e) => e.score), 0)
+        : 0;
+      const minScore = topEntries.length > 0
+        ? Math.min(...topEntries.map((e) => e.score), 0)
+        : 0;
+      const leaderScore = topEntries.length > 0 ? topEntries[0].score : 0;
+
+      // 음수 점수가 있는 경우도 고려한 상대 막대 비율(0% ~ 100%) 계산
+      const span = Math.max(maxScore - Math.min(minScore, 0), 1);
+
+      // 렌더 직후 막대 너비를 목표 비율로 부드럽게 채우기 위해 초기 width는 0으로 두고 다음 프레임에 반영
+      requestAnimationFrame(() => {
+        const bars = document.querySelectorAll('[data-bar-width]');
+        bars.forEach((bar) => {
+          const targetWidth = bar.getAttribute('data-bar-width');
+          if (targetWidth !== null) {
+            bar.style.width = targetWidth;
+          }
+        });
+      });
+
+      return `
+        <section class="animate-pop space-y-5">
+          <!-- 결과 헤더 및 가로 경쟁 그래프 카드 -->
+          <div class="bg-white/90 backdrop-blur-md rounded-3xl p-5 sm:p-6 border border-ice-200/80 shadow-breeze">
+            <div class="flex items-center justify-between gap-2 mb-4">
+              <div class="flex items-center gap-2.5">
+                <span class="px-3 py-1 rounded-full text-xs font-extrabold bg-ice-100 text-ice-600">
+                  챕터 ${chapterNum}
+                </span>
+                <h2 class="text-lg sm:text-xl font-black text-slate-900">
+                  1~5등 순위
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onclick="backToCurrentChapter()"
+                class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold text-ice-600 bg-ice-50 hover:bg-ice-100 border border-ice-200 transition active:scale-95"
+              >
+                점수 수정
+              </button>
+            </div>
+
+            <!-- 1~5등 가로 바 차트 리스트 (동률 동일 순위 뱃지 + 함께 표시) -->
+            <div class="space-y-3">
+              ${topEntries.map((entry) => {
+                const style = getRankBadge(entry.rank);
+                const barFillClass = getBarVisual(entry.rank);
+                const rawRatio = ((entry.score - Math.min(minScore, 0)) / span) * 100;
+                const widthPercent = entry.score <= 0 && maxScore <= 0
+                  ? 8
+                  : Math.max(10, Math.min(100, Math.round(rawRatio)));
+                const gapFromLeader = leaderScore - entry.score;
+                const statusText = entry.rank === 1
+                  ? '선두'
+                  : gapFromLeader === 0
+                    ? '공동 선두'
+                    : `1등과 ${gapFromLeader}점 차`;
+
+                return `
+                  <div class="rounded-2xl p-3.5 sm:p-4 border ${style.cardClass} space-y-2.5 transition">
+                    <div class="flex items-center justify-between gap-3">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="px-2.5 py-1 rounded-xl text-xs sm:text-sm font-black shrink-0 ${style.badgeClass}">
+                          ${style.label}
+                        </span>
+                        <span class="text-base sm:text-lg font-extrabold text-slate-900 truncate">
+                          ${escapeHtml(entry.name)}
+                        </span>
+                        <span class="text-[11px] sm:text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
+                          ${statusText}
+                        </span>
+                      </div>
+
+                      <div class="text-right shrink-0 tabular-nums">
+                        <span class="text-lg sm:text-xl font-black text-slate-900">
+                          ${entry.score}
+                        </span>
+                        <span class="text-xs sm:text-sm font-bold text-slate-500 ml-0.5">점</span>
+                      </div>
+                    </div>
+
+                    <!-- 가로 경쟁 막대 그래프 -->
+                    <div class="w-full h-4 sm:h-4.5 rounded-full bg-slate-100/90 overflow-hidden p-0.5 border border-slate-200/60">
+                      <div
+                        data-bar-width="${widthPercent}%"
+                        style="width: 0%;"
+                        class="rank-bar-fill h-full rounded-full ${barFillClass} flex items-center justify-end pr-2"
+                      >
+                        <span class="text-[10px] font-black text-slate-900/80 tabular-nums leading-none">
+                          ${entry.score}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- 결과값 밑 점수 추가 등록 버튼 (다음 챕터로 반복) -->
+          <button
+            type="button"
+            onclick="advanceNextChapter()"
+            class="w-full py-4 rounded-2xl bg-gradient-to-r from-mint-500 via-ice-500 to-mint-500 hover:brightness-105 active:scale-[0.99] text-white font-black text-lg shadow-breeze transition cursor-pointer"
+          >
+            점수 추가 등록
+          </button>
+        </section>
+      `;
+    }
+
+    function backToCurrentChapter() {
+      state.screen = 'score';
+      render();
+    }
+
+    function changePlayerCount(delta) {
+      initPlayers(state.playerCount + delta);
+      render();
+    }
+
+    function handlePlayerCountInput(val) {
+      const parsed = parseInt(val, 10);
+      if (Number.isNaN(parsed)) return;
+      const clamped = Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS, parsed));
+      initPlayers(clamped);
+      render();
+    }
+
+    function updatePlayerName(playerId, newName) {
+      const target = state.players.find((p) => p.id === playerId);
+      if (target) {
+        target.name = newName;
+      }
+    }
+
+    /**
+     * 메인 렌더 함수
+     */
+    function render() {
+      const app = document.getElementById('app');
+      if (!app) return;
+
+      let bodyHtml = '';
+      if (state.screen === 'start') {
+        bodyHtml = renderStartScreen();
+      } else if (state.screen === 'score') {
+        bodyHtml = renderScoreScreen();
+      } else if (state.screen === 'results') {
+        bodyHtml = renderResultsScreen();
+      }
+
+      const toastHtml = state.toastMsg
+        ? `
+          <div id="live-toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-slate-900/90 text-white text-sm font-bold shadow-breeze animate-pop">
+            ${escapeHtml(state.toastMsg)}
+          </div>
+        `
+        : '';
+
+      app.innerHTML = `
+        ${renderHeader()}
+        <main>${bodyHtml}</main>
+        ${toastHtml}
+      `;
+    }
+
+    // 초기 플레이어 세팅 및 렌더링
+    initPlayers(4);
+    render();
+  </script>
+</body>
+</html>
